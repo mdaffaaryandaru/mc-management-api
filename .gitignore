@@ -157,3 +157,7 @@ graphify-out/
 
 # Berkas unggahan (storage lokal)
 uploads/
+
+# Docker build files (hanya dipakai lokal saat buildx)
+Dockerfile
+.dockerignore
