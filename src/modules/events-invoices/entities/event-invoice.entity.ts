@@ -18,6 +18,64 @@ export type EventInvoiceStatus = (typeof EVENT_INVOICE_STATUSES)[number];
 export const DISCOUNT_TYPES = ['FIXED', 'PERCENT'] as const;
 export type DiscountType = (typeof DISCOUNT_TYPES)[number];
 
+export const REMINDER_METHODS = ['popup', 'email'] as const;
+export type ReminderMethod = (typeof REMINDER_METHODS)[number];
+
+export const REMINDER_UNITS = [
+  'minutes',
+  'hours',
+  'days',
+  'weeks',
+  'months',
+] as const;
+export type ReminderUnit = (typeof REMINDER_UNITS)[number];
+
+export const PAYMENT_TERM_TYPES = ['PERCENT', 'FIXED'] as const;
+export type PaymentTermType = (typeof PAYMENT_TERM_TYPES)[number];
+
+@Schema({ _id: false })
+export class PaymentTerm {
+  @Prop({ required: true, trim: true })
+  label!: string;
+
+  @Prop({
+    required: true,
+    type: String,
+    enum: PAYMENT_TERM_TYPES,
+    default: 'PERCENT',
+  })
+  type!: PaymentTermType;
+
+  @Prop({ required: true, min: 0, default: 0 })
+  value!: number;
+}
+
+export const PaymentTermSchema = SchemaFactory.createForClass(PaymentTerm);
+
+@Schema({ _id: false })
+export class EventReminder {
+  @Prop({
+    required: true,
+    type: String,
+    enum: REMINDER_METHODS,
+    default: 'popup',
+  })
+  method!: ReminderMethod;
+
+  @Prop({ required: true, min: 1, default: 1 })
+  value!: number;
+
+  @Prop({
+    required: true,
+    type: String,
+    enum: REMINDER_UNITS,
+    default: 'days',
+  })
+  unit!: ReminderUnit;
+}
+
+export const EventReminderSchema = SchemaFactory.createForClass(EventReminder);
+
 @Schema({ _id: false })
 export class AdditionalItem {
   @Prop({ required: true, trim: true })
@@ -185,6 +243,12 @@ export class EventInvoice {
     default: () => ({ hMinus1Done: false, hPlus1Done: false }),
   })
   todos!: EventTodoState;
+
+  @Prop({ type: [EventReminderSchema], default: [] })
+  reminders!: EventReminder[];
+
+  @Prop({ type: [PaymentTermSchema], default: [] })
+  paymentTerms!: PaymentTerm[];
 }
 
 export const EventInvoiceSchema = SchemaFactory.createForClass(EventInvoice);

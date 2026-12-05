@@ -31,7 +31,12 @@ import {
   EventInvoice,
   EventInvoiceDocument,
   EventInvoiceStatus,
+  EventReminder,
   PaymentLog,
+  PaymentTerm,
+  PaymentTermType,
+  ReminderMethod,
+  ReminderUnit,
 } from './entities/event-invoice.entity';
 import {
   eventsTimesOverlap,
@@ -306,6 +311,8 @@ export class EventsInvoicesService {
       createdByUserId,
       internalNotes: dto.internalNotes?.trim() ?? '',
       todos: { hMinus1Done: false, hPlus1Done: false },
+      reminders: this.normalizeReminders(dto.reminders),
+      paymentTerms: this.normalizePaymentTerms(dto.paymentTerms),
     });
 
     const [mapped] = await this.mapManyWithRefs(
@@ -400,6 +407,12 @@ export class EventsInvoicesService {
       ) {
         doc.createdByUserId = new Types.ObjectId(currentUser.id);
       }
+    }
+    if (dto.reminders !== undefined) {
+      doc.reminders = this.normalizeReminders(dto.reminders);
+    }
+    if (dto.paymentTerms !== undefined) {
+      doc.paymentTerms = this.normalizePaymentTerms(dto.paymentTerms);
     }
 
     const financials = computeFinancials({
@@ -513,6 +526,42 @@ export class EventsInvoicesService {
     return { success: true };
   }
 
+  private normalizeReminders(
+    reminders?: Array<{
+      method: ReminderMethod;
+      value: number;
+      unit: ReminderUnit;
+    }>,
+  ): EventReminder[] {
+    if (!reminders?.length) return [];
+    return reminders.slice(0, 5).map((item) => ({
+      method: item.method,
+      value: Math.max(1, Math.round(Number(item.value) || 1)),
+      unit: item.unit,
+    }));
+  }
+
+  private normalizePaymentTerms(
+    terms?: Array<{
+      label: string;
+      type: PaymentTermType;
+      value: number;
+    }>,
+  ): PaymentTerm[] {
+    if (!terms?.length) return [];
+    return terms
+      .slice(0, 10)
+      .filter((item) => item.label?.trim())
+      .map((item) => ({
+        label: item.label.trim().slice(0, 80),
+        type: item.type,
+        value:
+          item.type === 'PERCENT'
+            ? Math.min(100, Math.max(0, Number(item.value) || 0))
+            : Math.max(0, Math.round(Number(item.value) || 0)),
+      }));
+  }
+
   private async syncMappedToGoogleCalendar(
     mapped: {
       id: string;
@@ -526,6 +575,7 @@ export class EventsInvoicesService {
       status: EventInvoiceStatus;
       mainPackageName: string;
       eventCategory: EventCategoryRefSummary | null;
+      reminders?: EventReminder[];
     },
     actingUserId?: string,
   ): Promise<void> {
@@ -546,6 +596,7 @@ export class EventsInvoicesService {
           status: mapped.status,
           mainPackageName: mapped.mainPackageName,
           eventCategoryName: mapped.eventCategory?.name,
+          reminders: mapped.reminders,
         },
         actingUserId,
       );
@@ -845,6 +896,16 @@ export class EventsInvoicesService {
           hMinus1Done: doc.todos?.hMinus1Done ?? false,
           hPlus1Done: doc.todos?.hPlus1Done ?? false,
         },
+        reminders: (doc.reminders ?? []).map((r) => ({
+          method: r.method,
+          value: r.value,
+          unit: r.unit,
+        })),
+        paymentTerms: (doc.paymentTerms ?? []).map((t) => ({
+          label: t.label,
+          type: t.type,
+          value: t.value,
+        })),
         createdAt:
           doc.createdAt instanceof Date
             ? doc.createdAt.toISOString()

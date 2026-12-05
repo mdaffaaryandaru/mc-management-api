@@ -15,6 +15,7 @@ import {
   EventInvoice,
   EventInvoiceDocument,
   EventInvoiceStatus,
+  EventReminder,
 } from '../events-invoices/entities/event-invoice.entity';
 import {
   ExpenseBudgetType,
@@ -95,6 +96,7 @@ export interface DashboardCalendarEvent {
   totalPaid: number;
   remainingBalance: number;
   eventCategory: DashboardEventCategoryRef | null;
+  reminders?: EventReminder[];
 }
 
 export interface DashboardUpcomingEvent extends DashboardCalendarEvent {
@@ -567,6 +569,11 @@ export class DashboardService {
         totalPaid,
         remainingBalance,
         eventCategory: categoryRef,
+        reminders: (inv.reminders ?? []).map((r) => ({
+          method: r.method,
+          value: r.value,
+          unit: r.unit,
+        })),
       };
 
       if (inv.eventDate?.startsWith(monthPrefix)) {

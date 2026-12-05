@@ -12,6 +12,8 @@ import {
   EventInvoice,
   EventInvoiceDocument,
   EventInvoiceStatus,
+  EventReminder,
+  ReminderUnit,
 } from '../events-invoices/entities/event-invoice.entity';
 import { parseEventTimeSlot } from '../events-invoices/event-time.util';
 import {
@@ -105,6 +107,25 @@ export interface EventInvoiceSyncPayload {
   status: EventInvoiceStatus;
   mainPackageName: string;
   eventCategoryName?: string;
+  reminders?: EventReminder[];
+}
+
+const GOOGLE_CALENDAR_MAX_REMINDER_MINUTES = 40320; // 4 weeks (Google Calendar API limit)
+
+export function toGoogleCalendarReminderMinutes(
+  value: number,
+  unit: ReminderUnit,
+): number {
+  const safeValue = Math.max(0, Math.round(Number(value) || 0));
+  const multiplier: Record<ReminderUnit, number> = {
+    minutes: 1,
+    hours: 60,
+    days: 1440,
+    weeks: 10080,
+    months: 43200,
+  };
+  const totalMinutes = safeValue * (multiplier[unit] ?? 1440);
+  return Math.min(GOOGLE_CALENDAR_MAX_REMINDER_MINUTES, totalMinutes);
 }
 
 function jakartaTodayIso(): string {
@@ -658,6 +679,7 @@ export class GoogleCalendarService {
             status: inv.status,
             mainPackageName: inv.mainPackageName ?? '',
             eventCategoryName: categoryMap.get(inv.eventCategoryId.toString()),
+            reminders: inv.reminders ?? [],
           };
 
           const existingLink = linkByInvoiceId.get(invId);
@@ -1118,11 +1140,23 @@ export class GoogleCalendarService {
             end: { date: shiftIsoDate(payload.eventDate, 1) },
           };
 
+    const remindersConfig: calendar_v3.Schema$Event['reminders'] =
+      payload.reminders && payload.reminders.length > 0
+        ? {
+            useDefault: false,
+            overrides: payload.reminders.slice(0, 5).map((r) => ({
+              method: r.method,
+              minutes: toGoogleCalendarReminderMinutes(r.value, r.unit),
+            })),
+          }
+        : undefined;
+
     return {
       summary: `${prefix}${payload.eventName} (${payload.clientName})`,
       location: payload.venue || undefined,
       description: descriptionLines.join('\n'),
       ...timeRange,
+      ...(remindersConfig ? { reminders: remindersConfig } : {}),
       extendedProperties: {
         private: {
           mcEventInvoiceId: payload.id,

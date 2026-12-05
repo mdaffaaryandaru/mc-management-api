@@ -1,5 +1,6 @@
 import { Type } from 'class-transformer';
 import {
+  ArrayMaxSize,
   IsArray,
   IsIn,
   IsInt,
@@ -17,8 +18,14 @@ import {
 import {
   DISCOUNT_TYPES,
   EVENT_INVOICE_STATUSES,
+  PAYMENT_TERM_TYPES,
+  REMINDER_METHODS,
+  REMINDER_UNITS,
   type DiscountType,
   type EventInvoiceStatus,
+  type PaymentTermType,
+  type ReminderMethod,
+  type ReminderUnit,
 } from '../entities/event-invoice.entity';
 
 const ISO_DATE_REGEX = /^\d{4}-\d{2}-\d{2}$/;
@@ -69,6 +76,35 @@ export class PaymentLogDto {
   @IsString()
   @MaxLength(200)
   note?: string;
+}
+
+export class EventReminderDto {
+  @IsIn(REMINDER_METHODS)
+  method!: ReminderMethod;
+
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(999)
+  value!: number;
+
+  @IsIn(REMINDER_UNITS)
+  unit!: ReminderUnit;
+}
+
+export class PaymentTermDto {
+  @IsString()
+  @MinLength(1)
+  @MaxLength(80)
+  label!: string;
+
+  @IsIn(PAYMENT_TERM_TYPES)
+  type!: PaymentTermType;
+
+  @Type(() => Number)
+  @IsNumber()
+  @Min(0)
+  value!: number;
 }
 
 export class CreateEventInvoiceDto {
@@ -173,6 +209,20 @@ export class CreateEventInvoiceDto {
   @IsString()
   @MaxLength(2000)
   internalNotes?: string;
+
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(5)
+  @ValidateNested({ each: true })
+  @Type(() => EventReminderDto)
+  reminders?: EventReminderDto[];
+
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(10)
+  @ValidateNested({ each: true })
+  @Type(() => PaymentTermDto)
+  paymentTerms?: PaymentTermDto[];
 }
 
 export class UpdateEventInvoiceDto {
@@ -285,6 +335,20 @@ export class UpdateEventInvoiceDto {
   @IsString()
   @MaxLength(2000)
   internalNotes?: string;
+
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(5)
+  @ValidateNested({ each: true })
+  @Type(() => EventReminderDto)
+  reminders?: EventReminderDto[];
+
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(10)
+  @ValidateNested({ each: true })
+  @Type(() => PaymentTermDto)
+  paymentTerms?: PaymentTermDto[];
 }
 
 export class AddPaymentLogDto extends PaymentLogDto {}
