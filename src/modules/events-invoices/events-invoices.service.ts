@@ -225,7 +225,7 @@ export class EventsInvoicesService {
 
     const docs = await this.eventInvoiceModel
       .find(filter)
-      .sort({ eventDate: -1, invoiceNumber: -1 })
+      .sort({ createdAt: -1, _id: -1 })
       .lean();
 
     return this.mapManyWithRefs(docs, currentUser);
@@ -716,7 +716,9 @@ export class EventsInvoicesService {
   }
 
   private async mapManyWithRefs(
-    docs: Array<EventInvoice & { _id: Types.ObjectId }>,
+    docs: Array<
+      EventInvoice & { _id: Types.ObjectId; createdAt?: Date | string }
+    >,
     currentUser?: AuthUser,
   ) {
     if (!docs.length) return [];
@@ -843,6 +845,12 @@ export class EventsInvoicesService {
           hMinus1Done: doc.todos?.hMinus1Done ?? false,
           hPlus1Done: doc.todos?.hPlus1Done ?? false,
         },
+        createdAt:
+          doc.createdAt instanceof Date
+            ? doc.createdAt.toISOString()
+            : typeof doc.createdAt === 'string'
+              ? doc.createdAt
+              : null,
       };
     });
   }
