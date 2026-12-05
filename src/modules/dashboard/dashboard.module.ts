@@ -28,6 +28,7 @@ import {
 } from '../transactions/entities/transaction.entity';
 import { DashboardController } from './dashboard.controller';
 import { DashboardService } from './dashboard.service';
+import { ManualTodo, ManualTodoSchema } from './entities/manual-todo.entity';
 
 @Module({
   imports: [
@@ -40,6 +41,7 @@ import { DashboardService } from './dashboard.service';
       { name: ExpenseCategory.name, schema: ExpenseCategorySchema },
       { name: IncomeCategory.name, schema: IncomeCategorySchema },
       { name: MessageTemplate.name, schema: MessageTemplateSchema },
+      { name: ManualTodo.name, schema: ManualTodoSchema },
     ]),
   ],
   controllers: [DashboardController],

@@ -1,9 +1,11 @@
 import {
   Body,
   Controller,
+  Delete,
   Get,
   Param,
   Patch,
+  Post,
   Query,
   UseGuards,
 } from '@nestjs/common';
@@ -12,8 +14,10 @@ import { CurrentUser } from '../../common/decorators/current-user.decorator';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import type { AuthUser } from '../auth/interfaces/auth-user.interface';
 import {
+  CreateManualTodoDto,
   DashboardSummaryQueryDto,
   UpdateDashboardTodoDto,
+  UpdateManualTodoDto,
 } from './dtos/dashboard.dto';
 import { DashboardService } from './dashboard.service';
 
@@ -38,6 +42,40 @@ export class DashboardController {
   ) {
     return {
       data: await this.dashboardService.updateTodoState(eventId, dto),
+    };
+  }
+
+  @Post('manual-todos')
+  @Audit('Tambah catatan/to-do manual', 'Dashboard')
+  async createManualTodo(
+    @CurrentUser() user: AuthUser,
+    @Body() dto: CreateManualTodoDto,
+  ) {
+    return {
+      data: await this.dashboardService.createManualTodo(user.id, dto),
+    };
+  }
+
+  @Patch('manual-todos/:id')
+  @Audit('Perbarui catatan/to-do manual', 'Dashboard')
+  async updateManualTodo(
+    @CurrentUser() user: AuthUser,
+    @Param('id') id: string,
+    @Body() dto: UpdateManualTodoDto,
+  ) {
+    return {
+      data: await this.dashboardService.updateManualTodo(user.id, id, dto),
+    };
+  }
+
+  @Delete('manual-todos/:id')
+  @Audit('Hapus catatan/to-do manual', 'Dashboard')
+  async deleteManualTodo(
+    @CurrentUser() user: AuthUser,
+    @Param('id') id: string,
+  ) {
+    return {
+      data: await this.dashboardService.deleteManualTodo(user.id, id),
     };
   }
 }

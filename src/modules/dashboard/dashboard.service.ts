@@ -40,9 +40,15 @@ import {
   TransactionDocument,
 } from '../transactions/entities/transaction.entity';
 import {
+  CreateManualTodoDto,
   DashboardSummaryQueryDto,
   UpdateDashboardTodoDto,
+  UpdateManualTodoDto,
 } from './dtos/dashboard.dto';
+import {
+  ManualTodo,
+  ManualTodoDocument,
+} from './entities/manual-todo.entity';
 
 const SHORT_MONTHS_ID = [
   'Jan',
@@ -168,6 +174,16 @@ export interface DashboardBudgetHighlight {
   healthStatus: BudgetHealthStatus;
 }
 
+export interface DashboardManualTodoItem {
+  id: string;
+  title: string;
+  note: string;
+  dueDate: string | null;
+  done: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
 export interface DashboardSummaryResponse {
   period: {
     month: number;
@@ -208,6 +224,7 @@ export interface DashboardSummaryResponse {
   todos: {
     hMinus1: DashboardTodoItem[];
     hPlus1: DashboardTodoItem[];
+    manual: DashboardManualTodoItem[];
   };
 }
 
@@ -290,6 +307,9 @@ export class DashboardService {
     private readonly messageTemplateModel: Model<MessageTemplateDocument>,
     @Optional()
     private readonly googleCalendarService?: GoogleCalendarService,
+    @Optional()
+    @InjectModel(ManualTodo.name)
+    private readonly manualTodoModel?: Model<ManualTodoDocument>,
   ) {}
 
   async getSummary(
@@ -337,6 +357,7 @@ export class DashboardService {
       incomeCategories,
       templates,
       googleCalendarData,
+      manualTodoDocs,
     ] = await Promise.all([
       this.financeService.getSummary({ mode: 'monthly', month, year }),
       this.financeService.getSummary({
@@ -364,6 +385,13 @@ export class DashboardService {
             month,
           )
         : Promise.resolve(defaultGoogleCalendarData),
+      this.manualTodoModel && currentUser?.id && Types.ObjectId.isValid(currentUser.id)
+        ? this.manualTodoModel
+            .find({ userId: new Types.ObjectId(currentUser.id) })
+            .sort({ done: 1, dueDate: 1, createdAt: -1 })
+            .limit(100)
+            .lean()
+        : Promise.resolve([]),
     ]);
 
     const eventCatMap = new Map(
@@ -766,6 +794,7 @@ export class DashboardService {
       todos: {
         hMinus1: hMinus1Todos,
         hPlus1: hPlus1Todos,
+        manual: manualTodoDocs.map((item) => this.serializeManualTodo(item)),
       },
     };
   }
@@ -801,5 +830,103 @@ export class DashboardService {
       done: dto.done,
       todos: doc.todos,
     };
+  }
+
+  private serializeManualTodo(doc: {
+    _id: Types.ObjectId;
+    title: string;
+    note?: string;
+    dueDate?: string | null;
+    done?: boolean;
+    createdAt?: Date;
+    updatedAt?: Date;
+  }): DashboardManualTodoItem {
+    return {
+      id: doc._id.toString(),
+      title: doc.title,
+      note: doc.note ?? '',
+      dueDate: doc.dueDate ?? null,
+      done: Boolean(doc.done),
+      createdAt: doc.createdAt
+        ? new Date(doc.createdAt).toISOString()
+        : new Date().toISOString(),
+      updatedAt: doc.updatedAt
+        ? new Date(doc.updatedAt).toISOString()
+        : new Date().toISOString(),
+    };
+  }
+
+  async createManualTodo(
+    userId: string,
+    dto: CreateManualTodoDto,
+  ): Promise<DashboardManualTodoItem> {
+    if (!this.manualTodoModel || !Types.ObjectId.isValid(userId)) {
+      throw new BadRequestException('Identitas pengguna tidak valid.');
+    }
+    const created = await this.manualTodoModel.create({
+      userId: new Types.ObjectId(userId),
+      title: dto.title.trim(),
+      note: dto.note?.trim() ?? '',
+      dueDate: dto.dueDate ?? null,
+      done: false,
+      completedAt: null,
+    });
+    return this.serializeManualTodo(created);
+  }
+
+  async updateManualTodo(
+    userId: string,
+    id: string,
+    dto: UpdateManualTodoDto,
+  ): Promise<DashboardManualTodoItem> {
+    if (
+      !this.manualTodoModel ||
+      !Types.ObjectId.isValid(userId) ||
+      !Types.ObjectId.isValid(id)
+    ) {
+      throw new BadRequestException('ID catatan/tugas tidak valid.');
+    }
+
+    const doc = await this.manualTodoModel.findOne({
+      _id: new Types.ObjectId(id),
+      userId: new Types.ObjectId(userId),
+    });
+    if (!doc) {
+      throw new NotFoundException('Catatan/tugas tidak ditemukan.');
+    }
+
+    if (dto.title !== undefined) doc.title = dto.title.trim();
+    if (dto.note !== undefined) doc.note = dto.note.trim();
+    if (dto.dueDate !== undefined) doc.dueDate = dto.dueDate;
+    if (dto.done !== undefined) {
+      doc.done = dto.done;
+      doc.completedAt = dto.done ? new Date() : null;
+    }
+
+    await doc.save();
+    return this.serializeManualTodo(doc);
+  }
+
+  async deleteManualTodo(
+    userId: string,
+    id: string,
+  ): Promise<{ id: string; deleted: boolean }> {
+    if (
+      !this.manualTodoModel ||
+      !Types.ObjectId.isValid(userId) ||
+      !Types.ObjectId.isValid(id)
+    ) {
+      throw new BadRequestException('ID catatan/tugas tidak valid.');
+    }
+
+    const deleted = await this.manualTodoModel.findOneAndDelete({
+      _id: new Types.ObjectId(id),
+      userId: new Types.ObjectId(userId),
+    });
+    if (!deleted) {
+      throw new NotFoundException('Catatan/tugas tidak ditemukan.');
+    }
+
+    return { id: deleted._id.toString(), deleted: true };
   }
 }
