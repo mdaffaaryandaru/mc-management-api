@@ -223,6 +223,7 @@ export interface DashboardSummaryResponse {
   googleCalendarEvents: DashboardGoogleCalendarEvent[];
   googleCalendarSync: DashboardGoogleCalendarSyncMeta;
   upcomingEvents: DashboardUpcomingEvent[];
+  reminderEvents: DashboardUpcomingEvent[];
   todos: {
     hMinus1: DashboardTodoItem[];
     hPlus1: DashboardTodoItem[];
@@ -474,6 +475,7 @@ export class DashboardService {
     let upcomingEventsCount = 0;
     const calendarEvents: DashboardCalendarEvent[] = [];
     const upcomingEvents: DashboardUpcomingEvent[] = [];
+    const reminderEvents: DashboardUpcomingEvent[] = [];
 
     const statusAcc = new Map<
       Exclude<EventInvoiceStatus, 'CANCELLED'>,
@@ -582,11 +584,15 @@ export class DashboardService {
 
       if (isOperational && inv.eventDate >= todayIso) {
         upcomingEventsCount += 1;
+        const upcomingItem: DashboardUpcomingEvent = {
+          ...mappedEvent,
+          daysUntil: diffDaysIso(todayIso, inv.eventDate),
+        };
         if (upcomingEvents.length < 6) {
-          upcomingEvents.push({
-            ...mappedEvent,
-            daysUntil: diffDaysIso(todayIso, inv.eventDate),
-          });
+          upcomingEvents.push(upcomingItem);
+        }
+        if ((mappedEvent.reminders?.length ?? 0) > 0) {
+          reminderEvents.push(upcomingItem);
         }
       }
 
@@ -798,6 +804,7 @@ export class DashboardService {
       googleCalendarEvents: googleCalendarData.events,
       googleCalendarSync: googleCalendarData.sync,
       upcomingEvents,
+      reminderEvents,
       todos: {
         hMinus1: hMinus1Todos,
         hPlus1: hPlus1Todos,

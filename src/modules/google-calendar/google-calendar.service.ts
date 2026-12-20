@@ -194,6 +194,24 @@ function extractGoogleErrorStatus(error: unknown): number | undefined {
 }
 
 function extractGoogleErrorMessage(error: unknown): string {
+  if (error && typeof error === 'object') {
+    const gaxios = error as {
+      message?: unknown;
+      response?: {
+        data?: { error?: unknown; error_description?: unknown };
+      };
+    };
+    const desc = gaxios.response?.data?.error_description;
+    const errCode = gaxios.response?.data?.error;
+    if (typeof desc === 'string' && desc.trim()) {
+      return typeof errCode === 'string' && errCode.trim()
+        ? `${errCode}: ${desc}`
+        : desc;
+    }
+    if (typeof errCode === 'string' && errCode.trim()) {
+      return errCode;
+    }
+  }
   if (error instanceof Error) {
     return error.message;
   }
@@ -1149,14 +1167,14 @@ export class GoogleCalendarService {
               minutes: toGoogleCalendarReminderMinutes(r.value, r.unit),
             })),
           }
-        : undefined;
+        : { useDefault: true };
 
     return {
       summary: `${prefix}${payload.eventName} (${payload.clientName})`,
       location: payload.venue || undefined,
       description: descriptionLines.join('\n'),
       ...timeRange,
-      ...(remindersConfig ? { reminders: remindersConfig } : {}),
+      reminders: remindersConfig,
       extendedProperties: {
         private: {
           mcEventInvoiceId: payload.id,
@@ -1194,10 +1212,24 @@ export class GoogleCalendarService {
     }
 
     const secret = this.getCryptoSecret();
-    const accessToken = decryptGoogleToken(conn.encryptedAccessToken, secret);
-    const refreshToken = conn.encryptedRefreshToken
-      ? decryptGoogleToken(conn.encryptedRefreshToken, secret)
-      : undefined;
+    let accessToken: string;
+    let refreshToken: string | undefined;
+    try {
+      accessToken = decryptGoogleToken(conn.encryptedAccessToken, secret);
+      refreshToken = conn.encryptedRefreshToken
+        ? decryptGoogleToken(conn.encryptedRefreshToken, secret)
+        : undefined;
+    } catch {
+      const msg =
+        'Sesi Google Calendar tidak dapat dibaca. Silakan putuskan koneksi lalu hubungkan ulang akun Google Anda.';
+      conn.lastError = msg;
+      try {
+        await conn.save();
+      } catch {
+        // Abaikan jika penyimpanan error gagal
+      }
+      throw new BadRequestException(msg);
+    }
 
     const client = this.createOAuthClient(oauth.redirectUri);
     client.setCredentials({
@@ -1209,20 +1241,28 @@ export class GoogleCalendarService {
     });
 
     const isExpiringSoon =
-      conn.tokenExpiresAt !== null &&
+      !conn.tokenExpiresAt ||
       conn.tokenExpiresAt.getTime() <= Date.now() + 60_000;
 
     if (isExpiringSoon && refreshToken) {
-      const refreshed = await client.getAccessToken();
-      const nextToken = refreshed.token || client.credentials.access_token;
-      if (nextToken && nextToken !== accessToken) {
-        conn.encryptedAccessToken = encryptGoogleToken(nextToken, secret);
-        if (typeof client.credentials.expiry_date === 'number') {
-          conn.tokenExpiresAt = new Date(client.credentials.expiry_date);
-        } else {
-          conn.tokenExpiresAt = new Date(Date.now() + 50 * 60 * 1000);
+      try {
+        const refreshed = await client.getAccessToken();
+        const nextToken = refreshed.token || client.credentials.access_token;
+        if (nextToken && nextToken !== accessToken) {
+          conn.encryptedAccessToken = encryptGoogleToken(nextToken, secret);
+          if (typeof client.credentials.expiry_date === 'number') {
+            conn.tokenExpiresAt = new Date(client.credentials.expiry_date);
+          } else {
+            conn.tokenExpiresAt = new Date(Date.now() + 50 * 60 * 1000);
+          }
+          await conn.save();
         }
-        await conn.save();
+      } catch (error: unknown) {
+        await this.recordConnectionError(conn, error);
+        throw new BadRequestException(
+          conn.lastError ||
+            'Sesi Google Calendar kedaluwarsa. Silakan hubungkan ulang akun Google Anda.',
+        );
       }
     }
 

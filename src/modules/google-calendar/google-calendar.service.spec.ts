@@ -611,4 +611,54 @@ describe('GoogleCalendarService', () => {
     expect(status.connected).toBe(false);
     expect(status.googleEmail).toBeNull();
   });
+
+  it('converts invalid_grant on token refresh into BadRequestException and records lastError', async () => {
+    const { service, userId, seedConnected } = setup();
+    seedConnected({ tokenExpiresAt: null });
+
+    service.mockOAuthClient.getAccessToken.mockRejectedValueOnce(
+      Object.assign(new Error('invalid_grant'), {
+        response: {
+          data: {
+            error: 'invalid_grant',
+            error_description: 'Token has been expired or revoked.',
+          },
+        },
+      }),
+    );
+
+    await expect(service.syncAllEventsForUser(userId)).rejects.toThrow(
+      BadRequestException,
+    );
+
+    const status = await service.getStatus(userId);
+    expect(status.lastError).toContain('hubungkan ulang');
+    expect(status.lastError).not.toContain('1//refresh');
+  });
+
+  it('resets Google Calendar reminders to useDefault when reminders array is empty', async () => {
+    const { service, userId, invId, seedConnected } = setup();
+    seedConnected();
+
+    await service.syncEventInvoiceMutation(
+      {
+        id: invId,
+        invoiceNumber: 'INV/2026/002',
+        clientName: 'Siti & Budi',
+        clientPhone: '628123456789',
+        eventName: 'Akad Nikah',
+        eventDate: '2026-12-25',
+        eventTime: '08:00 - 10:00 WIB',
+        venue: 'Masjid Agung',
+        status: 'DP',
+        mainPackageName: 'MC Akad',
+        reminders: [],
+      },
+      userId,
+    );
+
+    const insertCall =
+      service.mockCalendarClient.events.insert.mock.calls[0]?.[0];
+    expect(insertCall?.requestBody.reminders).toEqual({ useDefault: true });
+  });
 });
