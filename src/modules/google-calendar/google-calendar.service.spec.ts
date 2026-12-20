@@ -661,4 +661,54 @@ describe('GoogleCalendarService', () => {
       service.mockCalendarClient.events.insert.mock.calls[0]?.[0];
     expect(insertCall?.requestBody.reminders).toEqual({ useDefault: true });
   });
+
+  it('reuses existing MC event and deletes duplicate copies on syncAllEventsForUser when links were cleared', async () => {
+    const { service, userId, invId, seedConnected, links } = setup();
+    seedConnected();
+
+    service.mockCalendarClient.events.list.mockResolvedValueOnce({
+      data: {
+        items: [
+          {
+            id: 'gcal-dup-keep',
+            status: 'confirmed',
+            extendedProperties: {
+              private: {
+                mcSource: 'mc-management',
+                mcEventInvoiceId: invId,
+              },
+            },
+          },
+          {
+            id: 'gcal-dup-remove',
+            status: 'confirmed',
+            extendedProperties: {
+              private: {
+                mcSource: 'mc-management',
+                mcEventInvoiceId: invId,
+              },
+            },
+          },
+        ],
+      },
+    });
+
+    const result = await service.syncAllEventsForUser(userId);
+
+    expect(result.pushedCount).toBe(0);
+    expect(result.updatedCount).toBe(1);
+    expect(service.mockCalendarClient.events.insert).not.toHaveBeenCalled();
+    expect(service.mockCalendarClient.events.patch).toHaveBeenCalledWith(
+      expect.objectContaining({
+        calendarId: 'primary',
+        eventId: 'gcal-dup-keep',
+      }),
+    );
+    expect(service.mockCalendarClient.events.delete).toHaveBeenCalledWith({
+      calendarId: 'primary',
+      eventId: 'gcal-dup-remove',
+    });
+    expect(links).toHaveLength(1);
+    expect(links[0]?.googleEventId).toBe('gcal-dup-keep');
+  });
 });

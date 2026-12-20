@@ -683,6 +683,13 @@ export class GoogleCalendarService {
       );
 
       try {
+        const calendarId = conn.calendarId || 'primary';
+        const remoteIdsByInvoice = await this.listMcGoogleEventIdsByInvoice(
+          calendar,
+          calendarId,
+          minDateIso,
+        );
+
         for (const inv of invoices) {
           const invId = inv._id.toString();
           const payload: EventInvoiceSyncPayload = {
@@ -701,11 +708,13 @@ export class GoogleCalendarService {
           };
 
           const existingLink = linkByInvoiceId.get(invId);
+          const knownIds = remoteIdsByInvoice.get(invId) ?? [];
           const outcome = await this.upsertGoogleEventForConnection(
             conn,
             calendar,
             payload,
             existingLink,
+            knownIds,
           );
           if (outcome === 'created') pushedCount += 1;
           if (outcome === 'updated') updatedCount += 1;
@@ -1057,6 +1066,40 @@ export class GoogleCalendarService {
     return [];
   }
 
+  private async listMcGoogleEventIdsByInvoice(
+    calendar: calendar_v3.Calendar,
+    calendarId: string,
+    minDateIso: string,
+  ): Promise<Map<string, string[]>> {
+    const map = new Map<string, string[]>();
+    let pageToken: string | undefined;
+
+    for (let page = 0; page < 10; page += 1) {
+      const res = await calendar.events.list({
+        calendarId,
+        privateExtendedProperty: ['mcSource=mc-management'],
+        timeMin: `${minDateIso}T00:00:00+07:00`,
+        singleEvents: false,
+        maxResults: 250,
+        ...(pageToken ? { pageToken } : {}),
+      });
+      const items = res.data.items ?? [];
+      for (const item of items) {
+        if (!item.id || item.status === 'cancelled') continue;
+        const mcSource = item.extendedProperties?.private?.mcSource;
+        const invId = item.extendedProperties?.private?.mcEventInvoiceId;
+        if (mcSource !== 'mc-management' || !invId) continue;
+        const list = map.get(invId) ?? [];
+        if (!list.includes(item.id)) list.push(item.id);
+        map.set(invId, list);
+      }
+      pageToken = res.data.nextPageToken ?? undefined;
+      if (!pageToken) break;
+    }
+
+    return map;
+  }
+
   private async upsertGoogleEventForConnection(
     conn: GoogleCalendarConnectionDocument,
     calendar: calendar_v3.Calendar,
@@ -1065,26 +1108,87 @@ export class GoogleCalendarService {
       calendarId: string;
       googleEventId: string;
     },
+    knownRemoteEventIds?: string[],
   ): Promise<'created' | 'updated'> {
     const calendarId = conn.calendarId || 'primary';
     const requestBody = this.buildGoogleEventRequestBody(payload);
     const eventInvoiceObjectId = new Types.ObjectId(payload.id);
 
+    const candidateIds: string[] = [];
     if (existingLink && existingLink.calendarId === calendarId) {
+      candidateIds.push(existingLink.googleEventId);
+    }
+
+    if (knownRemoteEventIds) {
+      for (const remoteId of knownRemoteEventIds) {
+        if (!candidateIds.includes(remoteId)) candidateIds.push(remoteId);
+      }
+    } else if (candidateIds.length === 0) {
+      const found = await calendar.events.list({
+        calendarId,
+        privateExtendedProperty: [`mcEventInvoiceId=${payload.id}`],
+        singleEvents: false,
+        maxResults: 10,
+      });
+      for (const item of found.data.items ?? []) {
+        if (!item.id || item.status === 'cancelled') continue;
+        const mcSource = item.extendedProperties?.private?.mcSource;
+        const invId = item.extendedProperties?.private?.mcEventInvoiceId;
+        if (mcSource !== 'mc-management' || invId !== payload.id) continue;
+        if (!candidateIds.includes(item.id)) candidateIds.push(item.id);
+      }
+    }
+
+    let keptGoogleEventId: string | null = null;
+    for (const candidateId of candidateIds) {
       try {
         await calendar.events.patch({
           calendarId,
-          eventId: existingLink.googleEventId,
+          eventId: candidateId,
           requestBody,
         });
-        return 'updated';
+        keptGoogleEventId = candidateId;
+        break;
       } catch (error: unknown) {
         const status = extractGoogleErrorStatus(error);
         if (status !== 404 && status !== 410) {
           throw error;
         }
-        // Jika event sudah dihapus di sisi Google, buat ulang sebagai event baru.
       }
+    }
+
+    if (keptGoogleEventId) {
+      await this.eventLinkModel.updateOne(
+        { eventInvoiceId: eventInvoiceObjectId, userId: conn.userId },
+        {
+          $set: {
+            eventInvoiceId: eventInvoiceObjectId,
+            userId: conn.userId,
+            calendarId,
+            googleEventId: keptGoogleEventId,
+          },
+        },
+        { upsert: true },
+      );
+
+      for (const dupId of candidateIds) {
+        if (dupId === keptGoogleEventId) continue;
+        try {
+          await calendar.events.delete({
+            calendarId,
+            eventId: dupId,
+          });
+        } catch (error: unknown) {
+          const status = extractGoogleErrorStatus(error);
+          if (status !== 404 && status !== 410) {
+            this.logger.warn(
+              `Gagal menghapus duplikat Google Calendar ${dupId}: ${extractGoogleErrorMessage(error)}`,
+            );
+          }
+        }
+      }
+
+      return 'updated';
     }
 
     const inserted = await calendar.events.insert({
