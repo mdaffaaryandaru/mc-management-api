@@ -1,4 +1,4 @@
-import { BadRequestException } from '@nestjs/common';
+import { BadRequestException, Logger } from '@nestjs/common';
 import { type BaileysModule, WhatsappService } from './whatsapp.service';
 
 class TestableWhatsappService extends WhatsappService {
@@ -430,5 +430,80 @@ describe('WhatsappService', () => {
     expect(authModel.deleteMany).toHaveBeenCalledWith({});
     expect(afterLogout.status).toBe('disconnected');
     expect(afterLogout.connectedUser).toBeNull();
+  });
+
+  it('ignores group/broadcast/newsletter JIDs without blocking 1-on-1 or LID retry receipts', async () => {
+    const { service, mockBaileys } = setup();
+    await service.connect();
+
+    const makeWASocketMock = mockBaileys.makeWASocket as jest.Mock<
+      unknown,
+      [{ shouldIgnoreJid: (jid: string) => boolean }]
+    >;
+    const config = makeWASocketMock.mock.calls[0][0];
+
+    expect(config.shouldIgnoreJid('120363000000000@g.us')).toBe(true);
+    expect(config.shouldIgnoreJid('status@broadcast')).toBe(true);
+    expect(config.shouldIgnoreJid('120363000000000@newsletter')).toBe(true);
+    expect(config.shouldIgnoreJid('6281234567890@s.whatsapp.net')).toBe(false);
+    expect(config.shouldIgnoreJid('158888120823914@lid')).toBe(false);
+  });
+
+  it('suppresses incoming Signal decrypt spam in Baileys logger and libsignal console.error while preserving real errors', async () => {
+    const { service, mockBaileys } = setup();
+    const errorSpy = jest
+      .spyOn(Logger.prototype, 'error')
+      .mockImplementation(() => undefined);
+    const originalEnv = process.env.NODE_ENV;
+    const originalConsoleError = console.error;
+    const consoleSpy = jest.fn();
+
+    try {
+      process.env.NODE_ENV = 'production';
+      console.error = consoleSpy;
+
+      await service.connect();
+
+      const makeWASocketMock = mockBaileys.makeWASocket as jest.Mock<
+        unknown,
+        [{ logger: { error: (obj: unknown, msg?: string) => void } }]
+      >;
+      const config = makeWASocketMock.mock.calls[0][0];
+
+      config.logger.error(
+        { err: new Error('No matching sessions found for message') },
+        'failed to decrypt message',
+      );
+      config.logger.error(
+        { err: new Error('Bad MAC') },
+        'failed to decrypt message',
+      );
+      config.logger.error(
+        { err: new Error('Unexpected stream failure') },
+        'connection error',
+      );
+
+      expect(errorSpy).toHaveBeenCalledTimes(1);
+      expect(errorSpy).toHaveBeenCalledWith(
+        'connection error: Unexpected stream failure',
+      );
+
+      console.error('Failed to decrypt message with any known session...');
+      console.error(
+        'Session error:Error: Bad MAC Error: Bad MAC',
+        'Error: Bad MAC\n    at verifyMAC',
+      );
+      console.error('Real app error', 'detail');
+
+      expect(consoleSpy).toHaveBeenCalledTimes(1);
+      expect(consoleSpy).toHaveBeenCalledWith('Real app error', 'detail');
+
+      await service.onModuleDestroy();
+      expect(console.error).toBe(consoleSpy);
+    } finally {
+      process.env.NODE_ENV = originalEnv;
+      console.error = originalConsoleError;
+      errorSpy.mockRestore();
+    }
   });
 });

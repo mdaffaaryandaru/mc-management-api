@@ -60,6 +60,11 @@ const VERSION_CACHE_TTL_MS = 6 * 60 * 60 * 1000;
 const TRANSIENT_SEND_ERROR_RE =
   /connection closed|not open|timed out|timeout|stream errored|bad mac|no session|prekey|econnreset|etimedout|socket hang up|conflict/i;
 const TRANSIENT_STATUS_CODES = new Set([408, 428, 500, 503, 515]);
+const IGNORED_JID_SUFFIXES = ['@g.us', '@broadcast', '@newsletter'];
+const SIGNAL_DECRYPT_NOISE_RE =
+  /no matching sessions found|bad mac|no session record|no sessions available/i;
+const LIBSIGNAL_DECRYPT_ERROR_RE =
+  /^(?:Failed to decrypt message with any known session|Session error:.*(?:Bad MAC|No matching sessions|No session record|No sessions available))/i;
 
 function extractPhoneFromJid(jid?: string | null): string {
   if (!jid) return '';
@@ -93,6 +98,7 @@ export class WhatsappService implements OnModuleInit, OnModuleDestroy {
   private readyWaiters: Array<() => void> = [];
   private cachedVersion: [number, number, number] | null = null;
   private cachedVersionAt = 0;
+  private originalConsoleError: typeof console.error | null = null;
 
   constructor(
     @InjectModel(WhatsappAuth.name)
@@ -126,6 +132,7 @@ export class WhatsappService implements OnModuleInit, OnModuleDestroy {
     this.manualDisconnect = true;
     this.clearReconnectTimer();
     this.resolveReadyWaiters();
+    this.restoreConsoleError();
     const activeSocket = this.socket;
     this.socket = null;
     if (activeSocket) {
@@ -655,6 +662,7 @@ export class WhatsappService implements OnModuleInit, OnModuleDestroy {
         ? baileys.makeCacheableSignalKeyStore(state.keys, waLogger)
         : state.keys;
 
+      this.installLibsignalLogFilter();
       const sock = baileys.makeWASocket({
         ...(version ? { version } : {}),
         auth: {
@@ -665,6 +673,10 @@ export class WhatsappService implements OnModuleInit, OnModuleDestroy {
         browser: baileys.Browsers.ubuntu('MC Management'),
         markOnlineOnConnect: false,
         syncFullHistory: false,
+        // Hanya untuk kirim 1-on-1; abaikan grup/status/channel agar tidak memicu dekripsi sia-sia.
+        shouldIgnoreJid: (jid: string) =>
+          typeof jid === 'string' &&
+          IGNORED_JID_SUFFIXES.some((suffix) => jid.endsWith(suffix)),
       });
 
       this.socket = sock;
@@ -998,6 +1010,14 @@ export class WhatsappService implements OnModuleInit, OnModuleDestroy {
 
         if (
           msg &&
+          /failed to decrypt message/i.test(msg) &&
+          SIGNAL_DECRYPT_NOISE_RE.test(errDetail)
+        ) {
+          return;
+        }
+
+        if (
+          msg &&
           /failed to ack (notification|receipt|call)/i.test(msg) &&
           /connection closed|not open|stream errored|closed/i.test(errDetail)
         ) {
@@ -1011,5 +1031,28 @@ export class WhatsappService implements OnModuleInit, OnModuleDestroy {
       },
     });
     return makeLogger();
+  }
+
+  private installLibsignalLogFilter(): void {
+    if (process.env.NODE_ENV === 'test' || this.originalConsoleError) {
+      return;
+    }
+    const original = console.error;
+    this.originalConsoleError = original;
+    console.error = (...args: unknown[]) => {
+      const first = args[0];
+      if (typeof first === 'string' && LIBSIGNAL_DECRYPT_ERROR_RE.test(first)) {
+        return;
+      }
+      original.apply(console, args);
+    };
+  }
+
+  private restoreConsoleError(): void {
+    if (!this.originalConsoleError) {
+      return;
+    }
+    console.error = this.originalConsoleError;
+    this.originalConsoleError = null;
   }
 }
