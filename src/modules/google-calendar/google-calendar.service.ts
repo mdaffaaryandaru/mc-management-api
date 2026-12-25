@@ -1154,6 +1154,7 @@ export class GoogleCalendarService {
         if (status !== 404 && status !== 410) {
           throw error;
         }
+        // Jika event sudah dihapus di sisi Google, buat ulang sebagai event baru.
       }
     }
 
